@@ -119,7 +119,7 @@ PanelWindow {
 
     Process {
         id: clipboardProcess
-        command: ["qs", "-p", Quickshell.env("HOME") + "/.config/quickshell/raix-clipboard/shell.qml",
+        command: ["qs", "-p", Quickshell.env("HOME") + "/.config/quickshell/clipboard/shell.qml",
                   "ipc", "call", "clipboard", "toggle"]
     }
 
@@ -314,7 +314,7 @@ PanelWindow {
                 value: Math.round(UPower.displayDevice.percentage * 100) + "%"
             }
 
-            Power { Layout.preferredWidth: 22; Layout.preferredHeight: 28; Layout.alignment: Qt.AlignCenter }
+
 
             IconButton { bar: root; icon: "󰅍"; Layout.alignment: Qt.AlignCenter; onClicked: clipboardProcess.running = true }
             IconButton { bar: root; icon: "󰒓"; Layout.alignment: Qt.AlignCenter; onClicked: quickSettings.visible = !quickSettings.visible }

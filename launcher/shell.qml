@@ -149,7 +149,7 @@ ShellRoot {
     }
 
     IpcHandler {
-        target: "raix"
+        target: "launcher"
         function toggle(): void { root.toggle() }
         function settings(): void { root.openSettings() }
     }

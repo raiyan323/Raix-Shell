@@ -1,0 +1,13 @@
+{
+    "barColor": "#000000",
+    "barHeight": 30,
+    "barOpacity": 0.2,
+    "barRadius": 0,
+    "borderColor": "#454d59",
+    "borderWidth": 0,
+    "fontColor": "#e4e8ef",
+    "fontFamily": "Inter",
+    "fontSize": 14,
+    "sideMargin": 12,
+    "topMargin": 0
+}
