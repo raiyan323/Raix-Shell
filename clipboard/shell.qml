@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
@@ -8,95 +7,92 @@ import Quickshell.Wayland
 ShellRoot {
     id: root
 
-    // ===== CONFIG =====
     property bool opened: false
-    property string search: ""
-    property string configPath: Quickshell.env("HOME") + "/.config/quickshell/raix-settings/clipboard.json"
+    property var history: []
+    property int selected: 0
 
-    property var defaults: ({
-        background: "#F0181C27", surface: "#252B39", hover: "#343E50",
-        borderColor: "#414A5D", foreground: "#E8ECF4", muted: "#929DB1",
-        accent: "#A5B8E8", danger: "#EF8792",
-        opacity: 0.94, width: 460, height: 540, radius: 24, borderWidth: 1,
-        buttonRadius: 13, itemRadius: 14,
-        fontFamily: "Inter", fontSize: 14, titleSize: 21, iconSize: 22,
-        autoClose: true, autoFocus: true, refreshAfterAction: true
-    })
-
-    property var config: Object.assign({}, defaults)
-    property bool configReady: false
-
-    readonly property color bg: Qt.rgba(
-        Qt.color(config.background).r,
-        Qt.color(config.background).g,
-        Qt.color(config.background).b,
-        Number(config.opacity))
-
-    readonly property color surface: config.surface
-    readonly property color hover: config.hover
-    readonly property color borderColor: config.borderColor
-    readonly property color foreground: config.foreground
-    readonly property color muted: config.muted
-    readonly property color accent: config.accent
-    readonly property color danger: config.danger
-
-    function loadConfig() {
-        try {
-            const raw = configFile.text()
-            const parsed = raw.trim().length > 0 ? JSON.parse(raw) : {}
-            config = Object.assign({}, defaults, parsed)
-        } catch (error) {
-            console.warn("Clipboard config error:", error)
-            config = Object.assign({}, defaults)
-        }
-        configReady = true
+    readonly property var cards: {
+        const norm = t => t.replace(/\s+/g, " ").trim();
+        const pins = Array.from(store.pins);
+        const pinned = pins.map(t => ({ pinned: true, value: t, label: t }));
+        const recent = history
+            .map(e => ({ pinned: false, value: e, label: e.substring(e.indexOf("\t") + 1) }))
+            .filter(c => !pins.some(t => norm(t) === norm(c.label)));
+        return pinned.concat(recent);
     }
+    onCardsChanged: selected = Math.max(0, Math.min(selected, cards.length - 1))
+
+    // ===== Theme =====
+    property var config: ({})
+    readonly property color bg: config.background ?? "#202124"
+    readonly property color fg: config.foreground ?? "#f1f3f4"
+    readonly property color accent: config.accent ?? "#8ab4f8"
+    readonly property string font: config.fontFamily ?? "Inter"
+    readonly property string dir: Quickshell.env("HOME") + "/.config/quickshell/raix-settings/"
 
     FileView {
         id: configFile
-        path: root.configPath
+        path: root.dir + "clipboard.json"
         watchChanges: true
-        onLoaded: root.loadConfig()
         onFileChanged: reload()
-        onLoadFailed: error => {
-            console.warn("Clipboard config load failed:", error)
-            if (!root.configReady) {
-                root.config = Object.assign({}, root.defaults)
-                root.configReady = true
-            }
+        onLoaded: { try { root.config = JSON.parse(configFile.text()) } catch (e) {} }
+    }
+
+    FileView {
+        path: root.dir + "clipboard-pins.json"
+        blockLoading: true
+        onAdapterUpdated: writeAdapter()
+        onLoadFailed: error => { if (error === FileViewError.FileNotFound) writeAdapter(); }
+        JsonAdapter {
+            id: store
+            property var pins: []
         }
     }
 
-    // ===== HISTORY AND ACTIONS =====
-    ListModel { id: history }
-
-    function refresh() {
-        history.clear()
-        loader.running = true
-    }
-
+    // ===== Actions =====
     function toggle() {
-        opened = !opened
-        if (opened) {
-            configFile.reload()
-            search = ""
-            searchBox.text = ""
-            refresh()
-            if (config.autoFocus)
-                Qt.callLater(() => searchBox.forceActiveFocus())
+        opened = !opened;
+        if (!opened) return;
+        selected = 0;
+        loader.running = true;
+        Qt.callLater(() => { keys.forceActiveFocus(); view.positionViewAtBeginning(); });
+    }
+
+    // Copy, close, then paste into the window you came from
+    function paste(card) {
+        if (!card) return;
+        const source = card.pinned ? 'printf "%s" "$1"' : 'printf "%s" "$1" | cliphist decode';
+        const script = source + ' | wl-copy; sleep 0.25; '
+            + 'if hyprctl activewindow | grep -qiE "class: .*(wezterm|kitty|alacritty|foot|ghostty)"; '
+            + 'then wtype -M ctrl -M shift -k v; else wtype -M ctrl -k v; fi';
+        opened = false;
+        Quickshell.execDetached(["bash", "-c", script, "paste", card.value]);
+    }
+
+    function togglePin(card) {
+        if (card.pinned) {
+            store.pins = Array.from(store.pins).filter(t => t !== card.value);
+        } else if (!decoder.running) {
+            decoder.command = ["bash", "-c", 'printf "%s" "$1" | cliphist decode', "pin", card.value];
+            decoder.running = true;
         }
     }
 
-    function action(type, entry) {
-        Quickshell.execDetached(["bash", Quickshell.shellDir + "/clipboard.sh", type, entry || ""])
-        if (config.refreshAfterAction)
-            refreshTimer.restart()
+    function remove(card) {
+        if (!card) return;
+        if (card.pinned) { togglePin(card); return; }
+        Quickshell.execDetached(["bash", "-c", 'printf "%s\n" "$1" | cliphist delete', "del", card.value]);
+        history = history.filter(e => e !== card.value);
     }
 
-    function copyEntry(entry) {
-        action("copy", entry)
-        if (config.autoClose)
-            opened = false
+    function clearAll() {
+        Quickshell.execDetached(["bash", "-c", 'cliphist wipe; rm -rf "$XDG_RUNTIME_DIR/raix-clip"']);
+        history = [];
+    }
+
+    function move(step) {
+        selected = Math.max(0, Math.min(cards.length - 1, selected + step));
+        view.positionViewAtIndex(selected, ListView.Contain);
     }
 
     IpcHandler {
@@ -106,311 +102,210 @@ ShellRoot {
 
     Process {
         id: loader
-        command: ["cliphist", "list"]
-        stdout: SplitParser {
-            onRead: line => {
-                const tab = line.indexOf("\t")
-                if (tab < 0)
-                    return
-                history.append({ entry: line, content: line.substring(tab + 1) })
+        command: ["cliphist", "-preview-width", "300", "list"]
+        stdout: StdioCollector {
+            onStreamFinished: root.history = text.split("\n").filter(l => l.includes("\t"))
+        }
+    }
+
+    Process {
+        id: decoder
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (text && !Array.from(store.pins).includes(text))
+                    store.pins = [text].concat(Array.from(store.pins));
             }
         }
     }
 
-    Timer {
-        id: refreshTimer
-        interval: 400
-        onTriggered: root.refresh()
-    }
-
-    // ===== POPUP =====
+    // ===== Window =====
     PanelWindow {
-        id: popup
         visible: root.opened
-        implicitWidth: Number(root.config.width)
-        implicitHeight: Number(root.config.height)
+        anchors { bottom: true; right: true }
+        margins { bottom: 12; right: 12 }
+        implicitWidth: 380
+        implicitHeight: 520
         color: "transparent"
-        focusable: true
-
+        exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "raix-clipboard"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-        Shortcut {
-            sequence: "Escape"
-            onActivated: root.opened = false
-        }
-
         Rectangle {
             anchors.fill: parent
-            radius: Number(root.config.radius)
+            radius: 12
             color: root.bg
-            border.width: Number(root.config.borderWidth)
-            border.color: root.borderColor
+            border.width: 1
+            border.color: Qt.alpha(root.fg, 0.12)
+
+            Item {
+                id: keys
+                focus: true
+                Keys.onEscapePressed: root.opened = false
+                Keys.onDownPressed: root.move(1)
+                Keys.onUpPressed: root.move(-1)
+                Keys.onReturnPressed: root.paste(root.cards[root.selected])
+                Keys.onDeletePressed: root.remove(root.cards[root.selected])
+            }
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 20
-                spacing: 14
-
-                // HEADER
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-
-                    Rectangle {
-                        Layout.preferredWidth: 44
-                        Layout.preferredHeight: 44
-                        radius: Number(root.config.buttonRadius)
-                        color: root.surface
-                        Text {
-                            anchors.centerIn: parent
-                            text: "󰅇"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: Number(root.config.iconSize) + 1
-                            color: root.accent
-                        }
-                    }
-
-                    ColumnLayout {
-                        spacing: 2
-                        Text {
-                            text: "Clipboard"
-                            font.family: root.config.fontFamily
-                            font.pixelSize: Number(root.config.titleSize)
-                            font.bold: true
-                            color: root.foreground
-                        }
-                        Text {
-                            text: "Recent copied items"
-                            font.family: root.config.fontFamily
-                            font.pixelSize: Number(root.config.fontSize) - 2
-                            color: root.muted
-                        }
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    Rectangle {
-                        Layout.preferredWidth: 34
-                        Layout.preferredHeight: 34
-                        radius: Number(root.config.buttonRadius)
-                        color: closeMouse.containsMouse ? root.hover : root.surface
-                        Text {
-                            anchors.centerIn: parent
-                            text: "×"
-                            font.pixelSize: 23
-                            color: root.foreground
-                        }
-                        MouseArea {
-                            id: closeMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.opened = false
-                        }
-                    }
-                }
-
-                // SEARCH
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 46
-                    radius: Number(root.config.buttonRadius)
-                    color: root.surface
-                    border.width: 1
-                    border.color: searchBox.activeFocus ? root.accent : root.borderColor
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 12
-                        spacing: 10
-
-                        Text {
-                            text: "󰍉"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: Number(root.config.iconSize) - 3
-                            color: root.muted
-                        }
-
-                        TextField {
-                            id: searchBox
-                            Layout.fillWidth: true
-                            background: null
-                            placeholderText: "Search clipboard..."
-                            placeholderTextColor: root.muted
-                            color: root.foreground
-                            font.family: root.config.fontFamily
-                            font.pixelSize: Number(root.config.fontSize)
-                            onTextChanged: root.search = text
-                            Keys.onEscapePressed: root.opened = false
-                            Keys.onDownPressed: {
-                                list.forceActiveFocus()
-                                list.currentIndex = 0
-                            }
-                        }
-                    }
-                }
-
-                // HISTORY LABEL
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        text: "HISTORY"
-                        font.family: root.config.fontFamily
-                        font.pixelSize: 11
-                        font.bold: true
-                        font.letterSpacing: 1.5
-                        color: root.muted
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        text: history.count + " items"
-                        font.family: root.config.fontFamily
-                        font.pixelSize: Number(root.config.fontSize) - 2
-                        color: root.muted
-                    }
-                }
-
-                // LIST
-                ListView {
-                    id: list
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    spacing: 8
-                    model: history
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    delegate: Item {
-                        id: item
-                        required property string entry
-                        required property string content
-                        required property int index
-
-                        property bool matches: root.search.length === 0 ||
-                            content.toLowerCase().includes(root.search.toLowerCase())
-
-                        width: list.width
-                        height: matches ? Math.max(76, Number(root.config.fontSize) * 3 + 36) : 0
-                        visible: matches
-
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: Number(root.config.itemRadius)
-                            color: mouse.containsMouse ? root.hover : root.surface
-                            border.width: 1
-                            border.color: mouse.containsMouse ? root.accent : root.borderColor
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 12
-
-                                Rectangle {
-                                    Layout.preferredWidth: 36
-                                    Layout.preferredHeight: 36
-                                    radius: 10
-                                    color: root.hover
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "󰈙"
-                                        font.family: "JetBrainsMono Nerd Font"
-                                        font.pixelSize: Number(root.config.iconSize) - 4
-                                        color: root.accent
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 3
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: item.content
-                                        textFormat: Text.PlainText
-                                        color: root.foreground
-                                        font.family: root.config.fontFamily
-                                        font.pixelSize: Number(root.config.fontSize)
-                                        maximumLineCount: 2
-                                        elide: Text.ElideRight
-                                        wrapMode: Text.Wrap
-                                    }
-                                    Text {
-                                        text: "Clipboard item"
-                                        color: root.muted
-                                        font.family: root.config.fontFamily
-                                        font.pixelSize: 11
-                                    }
-                                }
-
-                                Rectangle {
-                                    Layout.preferredWidth: 28
-                                    Layout.preferredHeight: 28
-                                    radius: 8
-                                    color: deleteMouse.containsMouse ? "#51333D" : "transparent"
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "×"
-                                        font.pixelSize: 19
-                                        color: root.muted
-                                    }
-                                    MouseArea {
-                                        id: deleteMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: root.action("delete", item.entry)
-                                    }
-                                }
-                            }
-
-                            MouseArea {
-                                id: mouse
-                                anchors.fill: parent
-                                anchors.rightMargin: 45
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.copyEntry(item.entry)
-                            }
-                        }
-                    }
-                }
-
-                // FOOTER
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: root.borderColor
-                }
+                anchors.margins: 14
+                spacing: 10
 
                 RowLayout {
-                    Layout.fillWidth: true
                     Text {
-                        text: "Raix Clipboard"
-                        font.family: root.config.fontFamily
-                        font.pixelSize: Number(root.config.fontSize) - 2
-                        color: root.muted
+                        Layout.fillWidth: true
+                        text: "Clipboard"
+                        color: root.fg
+                        font.family: root.font
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
                     }
-                    Item { Layout.fillWidth: true }
                     Rectangle {
-                        Layout.preferredWidth: 90
-                        Layout.preferredHeight: 32
-                        radius: Number(root.config.buttonRadius)
-                        color: clearMouse.containsMouse ? "#51333D" : root.surface
+                        implicitWidth: clearText.implicitWidth + 22
+                        implicitHeight: 30
+                        radius: 6
+                        color: Qt.alpha(root.fg, clearMouse.containsMouse ? 0.16 : 0.08)
                         Text {
+                            id: clearText
                             anchors.centerIn: parent
                             text: "Clear all"
-                            color: root.danger
-                            font.family: root.config.fontFamily
-                            font.pixelSize: Number(root.config.fontSize) - 2
+                            color: root.fg
+                            font.family: root.font
+                            font.pixelSize: 12
                         }
                         MouseArea {
                             id: clearMouse
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.action("clear", "")
+                            onClicked: root.clearAll()
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: root.cards.length === 0
+                        text: "Nothing here\nCopy something and it will appear"
+                        horizontalAlignment: Text.AlignHCenter
+                        color: Qt.alpha(root.fg, 0.55)
+                        font.family: root.font
+                        font.pixelSize: 13
+                    }
+
+                    ListView {
+                        id: view
+                        anchors.fill: parent
+                        clip: true
+                        spacing: 8
+                        model: root.cards
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        delegate: Rectangle {
+                            id: card
+                            required property var modelData
+                            required property int index
+                            readonly property bool image: !modelData.pinned
+                                && modelData.label.startsWith("[[ binary data")
+                            readonly property string thumb: Quickshell.env("XDG_RUNTIME_DIR")
+                                + "/raix-clip/" + modelData.value.split("\t")[0]
+
+                            width: view.width
+                            height: image ? 130 : Math.max(76, body.implicitHeight + 24)
+                            radius: 8
+                            color: Qt.alpha(root.fg, hover.hovered ? 0.11 : 0.06)
+                            border.width: root.selected === index ? 2 : 0
+                            border.color: root.accent
+
+                            HoverHandler {
+                                id: hover
+                                onHoveredChanged: if (hovered) root.selected = card.index
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.paste(card.modelData)
+                            }
+
+                            Text {
+                                id: body
+                                visible: !card.image
+                                x: 12
+                                y: 12
+                                width: parent.width - 58
+                                text: card.modelData.label.substring(0, 300)
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 4
+                                elide: Text.ElideRight
+                                color: root.fg
+                                font.family: root.font
+                                font.pixelSize: 13
+                            }
+
+                            Process {
+                                running: card.image
+                                command: ["bash", "-c",
+                                    'mkdir -p "$(dirname "$2")"; printf "%s" "$1" | cliphist decode > "$2"',
+                                    "thumb", card.modelData.value, card.thumb]
+                                onExited: picture.source = "file://" + card.thumb
+                            }
+                            Image {
+                                id: picture
+                                visible: card.image
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                anchors.rightMargin: 46
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                cache: false
+                            }
+
+                            Column {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                y: 8
+                                spacing: 4
+
+                                Text {
+                                    width: 26
+                                    height: 26
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: "󰅖"
+                                    color: Qt.alpha(root.fg, 0.7)
+                                    font.family: "JetBrainsMono Nerd Font"
+                                    font.pixelSize: 14
+                                    visible: !card.modelData.pinned
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.remove(card.modelData)
+                                    }
+                                }
+                                Text {
+                                    width: 26
+                                    height: 26
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: card.modelData.pinned ? "󰐃" : "󰤱"
+                                    color: card.modelData.pinned ? root.accent : Qt.alpha(root.fg, 0.7)
+                                    font.family: "JetBrainsMono Nerd Font"
+                                    font.pixelSize: 15
+                                    visible: !card.image
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.togglePin(card.modelData)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

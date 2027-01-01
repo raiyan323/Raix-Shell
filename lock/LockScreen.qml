@@ -1,6 +1,7 @@
 import QtQuick
+import QtQuick.Effects
+import QtQuick.Shapes
 import Quickshell
-import Quickshell.Widgets
 
 Rectangle {
     id: screen
@@ -12,42 +13,39 @@ Rectangle {
     property int failures: 0
     signal authenticate(string password)
 
-    readonly property string mono: "JetBrainsMono Nerd Font"
-    readonly property color ink: "#e8eafa"
-    readonly property color dim: "#9da2bd"
-    readonly property color edge: "#40b4baeb"
-    readonly property color accent: "#b9c0f5"
+    readonly property string fontName: "Noto Sans"
+    readonly property color ink: "#F5F5FF"
+    readonly property color muted: "#B9BED5"
+    readonly property color accent: "#B3A5FF"
+    readonly property color surface: "#D9101425"
+    readonly property color hover: "#343957"
+    readonly property color outline: "#667F87B0"
+    readonly property color danger: "#FFAAAA"
     readonly property string user: Quickshell.env("USER") || "user"
     readonly property string assets: "file://" + Quickshell.shellDir + "/assets/"
-    property bool reveal: false
-    property string armed: ""
 
-    color: "#0f1020"
+    // Power confirmation
+    property bool confirming: false
+    property string pendingName: ""
+    property var pendingCommand: []
+
+    color: "#101321"
 
     function submit() {
-        if (authenticating || blocked || input.text.length === 0)
+        if (authenticating || blocked || password.text.length === 0)
             return
-        const password = input.text
-        input.clear()
-        reveal = false
-        authenticate(password)
+        const value = password.text
+        password.clear()
+        authenticate(value)
     }
 
-    // Power actions need two clicks
-    function power(name, command) {
-        if (armed === name) {
-            armed = ""
-            Quickshell.execDetached(command)
-        } else {
-            armed = name
-            disarm.restart()
-        }
-        input.forceActiveFocus()
+    function cancel() {
+        confirming = false
+        password.forceActiveFocus()
     }
 
     onFailuresChanged: shake.restart()
 
-    Timer { id: disarm; interval: 3000; onTriggered: screen.armed = "" }
     SystemClock { id: clock; precision: SystemClock.Minutes }
 
     Image {
@@ -55,148 +53,141 @@ Rectangle {
         source: screen.assets + "wallpaper.png"
         fillMode: Image.PreserveAspectCrop
     }
+    Rectangle { anchors.fill: parent; color: "#18000000" }
+    MouseArea { anchors.fill: parent; onClicked: password.forceActiveFocus() }
 
-    MouseArea { anchors.fill: parent; onClicked: input.forceActiveFocus() }
+    // CLOCK
+    Column {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: screen.height * 0.065
 
-    Item {
-        width: 1672
-        height: 941
-        anchors.centerIn: parent
-        scale: Math.min(screen.width / width, screen.height / height)
-
-        NumberAnimation on opacity { from: 0; to: 1; duration: 700; easing.type: Easing.OutCubic }
-
-        Label { x: 1454; y: 42; text: "▲▲  |  Raix OS"; font.pixelSize: 20; color: screen.dim }
-
-        // ===== CLOCK =====
-        PixelClock {
-            y: 148
+        Label {
             anchors.horizontalCenter: parent.horizontalCenter
-            time: Qt.formatDateTime(clock.date, "HH:mm")
-            tint: screen.ink
+            text: Qt.formatDateTime(clock.date, "HH:mm")
+            font.pixelSize: 90
+            font.weight: Font.Light
         }
-
-        Row {
-            y: 244
+        Label {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 22
-            Line { anchors.verticalCenter: parent.verticalCenter }
-            Label { text: Qt.formatDateTime(clock.date, "ddd, MMM d, yyyy"); font.pixelSize: 21 }
-            Line { anchors.verticalCenter: parent.verticalCenter }
+            text: Qt.formatDateTime(clock.date, "dddd, MMMM d")
+            font.pixelSize: 21
+            font.weight: Font.Light
         }
+    }
 
-        // ===== CARD =====
-        Rectangle {
-            x: 611
-            y: 356
-            width: 450
-            height: 390
-            radius: 28
-            border.color: screen.edge
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#b31c1e36" }
-                GradientStop { position: 1; color: "#b30f1020" }
-            }
+    // UNLOCK AREA
+    Column {
+        width: 320
+        spacing: 14
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: screen.height * 0.29
 
-            Label {
-                y: 80
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: "Raix OS"
-                font.pixelSize: 30
-            }
+        Item {
+            width: 150
+            height: 150
+            anchors.horizontalCenter: parent.horizontalCenter
 
-            Row {
-                y: 126
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: 16
-                Line { anchors.verticalCenter: parent.verticalCenter }
-                Label { text: "Welcome back"; font.pixelSize: 15; color: screen.dim }
-                Line { anchors.verticalCenter: parent.verticalCenter }
-            }
+            Rectangle { anchors.fill: parent; anchors.margins: -5; radius: width / 2; color: "#25B3A5FF" }
+            Rectangle { anchors.fill: parent; anchors.margins: -2; radius: width / 2; color: screen.accent }
 
-            Field {
-                x: 30
-                y: 172
-                Label { x: 19; anchors.verticalCenter: parent.verticalCenter; text: "\uf007"; font.pixelSize: 20; color: screen.dim }
-                Label { x: 60; anchors.verticalCenter: parent.verticalCenter; text: screen.user }
-            }
+            Item {
+                anchors.fill: parent
+                anchors.margins: 2
 
-            Field {
-                id: passwordField
-                x: 30
-                y: 238
-                border.color: screen.authError ? "#ef8792" : input.activeFocus ? screen.accent : screen.edge
-
-                Label { x: 19; anchors.verticalCenter: parent.verticalCenter; text: "\uf023"; font.pixelSize: 20; color: screen.dim }
-
-                TextInput {
-                    id: input
-                    x: 60
-                    width: 274
-                    height: parent.height
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: screen.ink
-                    font.family: screen.mono
-                    font.pixelSize: 18
-                    clip: true
-                    focus: true
-                    echoMode: screen.reveal ? TextInput.Normal : TextInput.Password
-                    passwordMaskDelay: 0
-                    inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                    readOnly: screen.authenticating || screen.blocked
-                    onAccepted: screen.submit()
-                    Keys.onEscapePressed: { clear(); screen.reveal = false }
-                    Component.onCompleted: forceActiveFocus()
-
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: input.text.length === 0
-                        text: "Password"
-                        color: screen.dim
-                    }
+                Rectangle {
+                    id: mask
+                    anchors.fill: parent
+                    radius: width / 2
+                    visible: false
+                    layer.enabled: true
                 }
+                Image {
+                    id: avatar
+                    anchors.fill: parent
+                    source: screen.assets + "avatar.png"
+                    fillMode: Image.PreserveAspectCrop
+                    mipmap: true
+                    visible: false
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: avatar
+                    maskEnabled: true
+                    maskSource: mask
+                    maskThresholdMin: 0.5
+                    maskSpreadAtMin: 1.0
+                }
+            }
+        }
+
+        Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: screen.user
+            font.pixelSize: 32
+            font.weight: Font.Medium
+        }
+
+        Rectangle {
+            width: parent.width
+            height: 46
+            radius: 23
+            color: screen.surface
+            border.color: screen.authError ? screen.danger
+                : password.activeFocus ? screen.accent : screen.outline
+            transform: Translate { id: shift }
+
+            SequentialAnimation {
+                id: shake
+                NumberAnimation { target: shift; property: "x"; to: -10; duration: 50 }
+                NumberAnimation { target: shift; property: "x"; to: 9; duration: 70 }
+                NumberAnimation { target: shift; property: "x"; to: 0; duration: 60 }
+            }
+
+            TextInput {
+                id: password
+                anchors.fill: parent
+                anchors.leftMargin: 17
+                anchors.rightMargin: 48
+                verticalAlignment: TextInput.AlignVCenter
+                color: screen.ink
+                selectionColor: screen.accent
+                font.family: screen.fontName
+                font.pixelSize: 15
+                echoMode: TextInput.Password
+                passwordMaskDelay: 0
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                clip: true
+                focus: true
+                readOnly: screen.authenticating || screen.blocked
+                onAccepted: screen.submit()
+                Keys.onEscapePressed: clear()
+                Component.onCompleted: forceActiveFocus()
 
                 Label {
-                    x: 344
                     anchors.verticalCenter: parent.verticalCenter
-                    text: screen.reveal ? "󰈈" : "󰈉"
-                    font.pixelSize: 24
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.margins: -10
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: screen.reveal = !screen.reveal
-                    }
-                }
-
-                SequentialAnimation {
-                    id: shake
-                    NumberAnimation { target: passwordField; property: "x"; to: 18; duration: 50 }
-                    NumberAnimation { target: passwordField; property: "x"; to: 42; duration: 70 }
-                    NumberAnimation { target: passwordField; property: "x"; to: 30; duration: 60 }
+                    visible: password.text.length === 0
+                    text: "Password"
+                    color: screen.muted
+                    font.pixelSize: 15
                 }
             }
 
             Rectangle {
-                x: 30
-                y: 312
-                width: 390
-                height: 52
-                radius: 16
-                color: loginMouse.containsMouse ? "#c9cffa" : screen.accent
-                scale: loginMouse.pressed ? 0.98 : 1
-                Behavior on color { ColorAnimation { duration: 180 } }
-                Behavior on scale { NumberAnimation { duration: 100 } }
+                width: 36
+                height: 36
+                radius: 18
+                anchors.right: parent.right
+                anchors.rightMargin: 5
+                anchors.verticalCenter: parent.verticalCenter
+                color: go.containsMouse ? "#66718BC4" : "#334C587F"
 
                 Label {
                     anchors.centerIn: parent
-                    text: screen.authenticating ? "Checking..." : "Unlock  →"
-                    color: "#15172a"
-                    font.bold: true
+                    text: screen.authenticating ? "…" : "→"
+                    font.pixelSize: 24
                 }
                 MouseArea {
-                    id: loginMouse
+                    id: go
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
@@ -205,77 +196,146 @@ Rectangle {
             }
         }
 
-        // ===== ROUND AVATAR =====
-        Rectangle {
-            x: 766
-            y: 292
-            width: 140
-            height: 140
-            radius: width / 2
-            color: "#1b1d35"
-            border.width: 2
-            border.color: screen.accent
-
-            ClippingRectangle {
-                anchors.centerIn: parent
-                width: 128
-                height: 128
-                radius: width / 2
-                color: "#252844"
-
-                Image {
-                    anchors.fill: parent
-                    source: screen.assets + "avatar.png"
-                    sourceSize.width: 256
-                    sourceSize.height: 256
-                    fillMode: Image.PreserveAspectCrop
-                    mipmap: true
-                }
-            }
-        }
-
         Label {
-            y: 764
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
             text: screen.statusMessage
-            color: screen.authError ? "#ffb0ba" : screen.dim
-            font.pixelSize: 15
+            color: screen.authError ? screen.danger : screen.muted
+            font.pixelSize: 14
         }
+    }
 
-        Label { x: 40; y: 880; text: "───   Dream • Code • Play"; font.pixelSize: 16; color: screen.dim }
+    // POWER BUTTONS
+    Row {
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 26
+        anchors.bottomMargin: 22
+        spacing: 5
 
-        // ===== POWER =====
-        Row {
-            x: 1346
-            y: 828
-            spacing: 14
+        PowerButton {
+            name: "Sleep"
+            needsConfirm: false
+            command: ["systemctl", "suspend"]
+            icon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
+        }
+        PowerButton {
+            name: "Restart"
+            command: ["systemctl", "reboot"]
+            icon: "M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5"
+        }
+        PowerButton {
+            name: "Power off"
+            command: ["systemctl", "poweroff"]
+            icon: "M12 2v10 M18.4 6.6a9 9 0 1 1-12.8 0"
+        }
+    }
 
-            PowerButton { name: "Restart"; icon: "󰜉"; command: ["systemctl", "reboot"] }
-            PowerButton { name: "Shutdown"; icon: "󰐥"; command: ["systemctl", "poweroff"] }
-            PowerButton { name: "Sleep"; icon: "󰤄"; command: ["systemctl", "suspend"] }
+    // SLIDING CONFIRMATION
+    Item {
+        anchors.fill: parent
+        opacity: screen.confirming ? 1 : 0
+        visible: screen.confirming || opacity > 0
+        enabled: screen.confirming
+        Behavior on opacity { NumberAnimation { duration: 160 } }
+
+        MouseArea { anchors.fill: parent; hoverEnabled: true; onClicked: screen.cancel() }
+
+        Rectangle {
+            width: 260
+            height: 108
+            radius: 12
+            anchors.right: parent.right
+            anchors.rightMargin: 26
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: screen.confirming ? 70 : 44
+            color: "#F0151A2B"
+            border.color: screen.outline
+            Behavior on anchors.bottomMargin {
+                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+            }
+
+            MouseArea { anchors.fill: parent }
+
+            Label {
+                y: 16
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: screen.pendingName + " the computer?"
+                font.pixelSize: 15
+                font.weight: Font.Medium
+            }
+
+            Row {
+                y: 56
+                anchors.horizontalCenter: parent.horizontalCenter
+                spacing: 10
+
+                DialogButton {
+                    id: cancelButton
+                    text: "Cancel"
+                    other: confirmButton
+                    onActivated: screen.cancel()
+                }
+                DialogButton {
+                    id: confirmButton
+                    text: screen.pendingName
+                    primary: true
+                    other: cancelButton
+                    onActivated: {
+                        const command = screen.pendingCommand
+                        screen.cancel()
+                        Quickshell.execDetached(command)
+                    }
+                }
+            }
         }
     }
 
     component Label: Text {
         color: screen.ink
-        font.family: screen.mono
-        font.pixelSize: 18
+        font.family: screen.fontName
     }
 
-    component Line: Rectangle {
-        width: 60
-        height: 1
-        color: "#80b4baeb"
-    }
+    component DialogButton: Rectangle {
+        id: choice
+        property string text
+        property bool primary: false
+        property Item other
+        signal activated()
 
-    component Field: Rectangle {
-        width: 390
-        height: 52
-        radius: 16
-        color: "#800d0e1d"
-        border.color: screen.edge
-        Behavior on border.color { ColorAnimation { duration: 180 } }
+        width: 112
+        height: 34
+        radius: 17
+        color: primary ? (choiceMouse.containsMouse ? "#D2C9FF" : screen.accent)
+                       : (choiceMouse.containsMouse ? screen.hover : "transparent")
+        border.width: activeFocus ? 2 : 1
+        border.color: activeFocus ? screen.ink : screen.outline
+
+        KeyNavigation.tab: other
+        KeyNavigation.backtab: other
+        KeyNavigation.left: other
+        KeyNavigation.right: other
+        Keys.onReturnPressed: activated()
+        Keys.onEnterPressed: activated()
+        Keys.onSpacePressed: activated()
+        Keys.onEscapePressed: screen.cancel()
+
+        Label {
+            anchors.centerIn: parent
+            text: choice.text
+            color: choice.primary ? "#17172A" : screen.ink
+            font.pixelSize: 13
+            font.weight: Font.Medium
+        }
+        MouseArea {
+            id: choiceMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: choice.activated()
+        }
     }
 
     component PowerButton: Rectangle {
@@ -283,20 +343,47 @@ Rectangle {
         property string name
         property string icon
         property var command
+        property bool needsConfirm: true
 
-        width: 88
-        height: 76
-        radius: 22
-        color: powerMouse.containsMouse ? "#d92b2e4c" : "#99141528"
-        border.color: screen.armed === name ? "#ef8792" : screen.edge
-        Behavior on color { ColorAnimation { duration: 180 } }
+        width: content.implicitWidth + 22
+        height: 40
+        radius: 9
+        color: powerMouse.containsMouse
+            || (screen.confirming && screen.pendingName === name)
+            ? "#554B527D" : "transparent"
 
-        Label { y: 11; anchors.horizontalCenter: parent.horizontalCenter; text: button.icon; font.pixelSize: 27 }
-        Label {
-            y: 51
-            anchors.horizontalCenter: parent.horizontalCenter
-            text: screen.armed === button.name ? "Confirm?" : button.name
-            font.pixelSize: 12
+        Row {
+            id: content
+            anchors.centerIn: parent
+            spacing: 7
+
+            Item {
+                width: 18
+                height: 18
+
+                Shape {
+                    width: 24
+                    height: 24
+                    anchors.centerIn: parent
+                    scale: 0.75
+                    layer.enabled: true
+                    layer.samples: 4
+
+                    ShapePath {
+                        strokeColor: powerMouse.containsMouse ? screen.accent : screen.ink
+                        strokeWidth: 2.2
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathSvg { path: button.icon }
+                    }
+                }
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                text: button.name
+                font.pixelSize: 12
+            }
         }
 
         MouseArea {
@@ -304,7 +391,16 @@ Rectangle {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: screen.power(button.name, button.command)
+            onClicked: {
+                if (!button.needsConfirm) {
+                    Quickshell.execDetached(button.command)
+                    return
+                }
+                screen.pendingName = button.name
+                screen.pendingCommand = button.command
+                screen.confirming = true
+                Qt.callLater(() => cancelButton.forceActiveFocus())
+            }
         }
     }
 }
